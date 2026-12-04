@@ -90,6 +90,9 @@ async function driveFindFileId(token: string): Promise<string | null> {
   const params = new URLSearchParams({
     spaces: 'appDataFolder',
     q: `name='${DRIVE_FILE_NAME}'`,
+    // Si dos guardados arrancan a la vez pueden quedar archivos duplicados: leemos y
+    // escribimos siempre el más reciente, no uno cualquiera.
+    orderBy: 'modifiedTime desc',
     fields: 'files(id)',
   });
   const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
@@ -108,7 +111,21 @@ export async function driveLoadAll(token: string): Promise<CloudProgreso> {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error('No se pudo leer el progreso guardado en Drive.');
-  return await res.json() as CloudProgreso;
+
+  // driveSaveAll crea el archivo vacío y después sube el contenido: si el segundo
+  // paso falla, queda un archivo vacío. Antes eso rompía todos los logins siguientes
+  // de esa persona (res.json() tira SyntaxError; en Safari, "The string did not
+  // match the expected pattern."). Lo tratamos como "sin progreso en la nube": el
+  // próximo guardado lo sobrescribe y el archivo queda sano.
+  const texto = await res.text();
+  try {
+    const data: unknown = JSON.parse(texto);
+    if (data && typeof data === 'object' && !Array.isArray(data)) return data as CloudProgreso;
+  } catch {
+    // vacío o JSON inválido: cae al return de abajo
+  }
+  console.warn('El archivo de progreso en Drive estaba vacío o corrupto; se ignora.');
+  return {};
 }
 
 /** Sobreescribe el archivo de progreso en Drive con el blob completo (crea el archivo la primera vez). */
